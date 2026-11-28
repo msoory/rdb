@@ -1,0 +1,47 @@
+name: us-proxy
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '*/20 * * * *'
+concurrency:
+  group: us-proxy
+  cancel-in-progress: false
+jobs:
+  proxy:
+    runs-on: windows-latest
+    timeout-minutes: 350
+    steps:
+      - name: Download ssserver and bore
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $h = @{ 'User-Agent' = 'us-proxy'; 'Authorization' = "Bearer $env:GH_TOKEN" }
+          $r = Invoke-RestMethod -Headers $h -Uri 'https://api.github.com/repos/shadowsocks/shadowsocks-rust/releases/latest'
+          $a = $r.assets | Where-Object { $_.name -match 'x86_64-pc-windows-msvc\.zip$' } | Select-Object -First 1
+          if (-not $a) { throw 'shadowsocks-rust windows asset not found' }
+          Invoke-WebRequest -Uri $a.browser_download_url -OutFile ss.zip
+          Expand-Archive -Path ss.zip -DestinationPath ss
+          $r2 = Invoke-RestMethod -Headers $h -Uri 'https://api.github.com/repos/ekzhang/bore/releases/latest'
+          $b = $r2.assets | Where-Object { $_.name -match 'x86_64-pc-windows-msvc\.zip$' } | Select-Object -First 1
+          if (-not $b) { throw 'bore windows asset not found' }
+          Invoke-WebRequest -Uri $b.browser_download_url -OutFile bore.zip
+          Expand-Archive -Path bore.zip -DestinationPath bore
+      - name: Run proxy and tunnel
+        shell: pwsh
+        env:
+          SS_PASSWORD: ${{ secrets.SS_PASSWORD }}
+          BORE_PORT: '41873'
+        run: |
+          if (-not $env:SS_PASSWORD) { throw 'SS_PASSWORD secret is empty' }
+          $ss = (Get-ChildItem -Recurse ss -Filter ssserver.exe | Select-Object -First 1).FullName
+          $bore = (Get-ChildItem -Recurse bore -Filter bore.exe | Select-Object -First 1).FullName
+          Start-Process -FilePath $ss -ArgumentList @('-s','127.0.0.1:8388','-m','chacha20-ietf-poly1305','-k',$env:SS_PASSWORD) -WindowStyle Hidden
+          Start-Sleep -Seconds 3
+          if (-not (Get-Process ssserver -ErrorAction SilentlyContinue)) { throw 'ssserver did not start' }
+          while ($true) {
+            & $bore local 8388 --to bore.pub --port $env:BORE_PORT
+            Write-Host 'bore exited, retry in 5s'
+            Start-Sleep -Seconds 5
+          }
