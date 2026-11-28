@@ -32,7 +32,7 @@ jobs:
         shell: pwsh
         env:
           SS_PASSWORD: ${{ secrets.SS_PASSWORD }}
-          BORE_PORT: '41873'
+          BORE_PORT: '52714'
         run: |
           if (-not $env:SS_PASSWORD) { throw 'SS_PASSWORD secret is empty' }
           $ss = (Get-ChildItem -Recurse ss -Filter ssserver.exe | Select-Object -First 1).FullName
