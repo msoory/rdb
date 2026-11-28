@@ -32,16 +32,31 @@ jobs:
         shell: pwsh
         env:
           SS_PASSWORD: ${{ secrets.SS_PASSWORD }}
-          BORE_PORT: '52714'
         run: |
+          $ErrorActionPreference = 'Continue'
           if (-not $env:SS_PASSWORD) { throw 'SS_PASSWORD secret is empty' }
           $ss = (Get-ChildItem -Recurse ss -Filter ssserver.exe | Select-Object -First 1).FullName
           $bore = (Get-ChildItem -Recurse bore -Filter bore.exe | Select-Object -First 1).FullName
           Start-Process -FilePath $ss -ArgumentList @('-s','127.0.0.1:8388','-m','chacha20-ietf-poly1305','-k',$env:SS_PASSWORD) -WindowStyle Hidden
           Start-Sleep -Seconds 3
           if (-not (Get-Process ssserver -ErrorAction SilentlyContinue)) { throw 'ssserver did not start' }
-          while ($true) {
-            & $bore local 8388 --to bore.pub --port $env:BORE_PORT
-            Write-Host 'bore exited, retry in 5s'
+          $ports = 52714,52715,52716
+          $jobs = foreach ($p in $ports) {
+            Start-Job -ArgumentList $bore, $p -ScriptBlock {
+              param($bore, $p)
+              while ($true) {
+                & $bore local 8388 --to bore.pub --port $p 2>&1 | ForEach-Object {
+                  if ($_ -notmatch 'new connection|connection exited') { "[$p] $_" }
+                }
+                "[$p] bore exited, retry in 5s"
+                Start-Sleep -Seconds 5
+              }
+            }
+          }
+          $end = (Get-Date).AddMinutes(340)
+          while ((Get-Date) -lt $end) {
+            $jobs | Receive-Job
             Start-Sleep -Seconds 5
           }
+          $jobs | Stop-Job
+          Get-Process bore -ErrorAction SilentlyContinue | Stop-Process -Force
