@@ -1,0 +1,29 @@
+name: ts-exit
+on:
+  workflow_dispatch:
+concurrency:
+  group: ts-exit
+  cancel-in-progress: false
+jobs:
+  exit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Install and start Tailscale exit node
+        env:
+          TS_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+        run: |
+          set -e
+          if [ -z "$TS_AUTHKEY" ]; then echo "TAILSCALE_AUTHKEY secret is empty"; exit 1; fi
+          printf 'net.ipv4.ip_forward = 1\nnet.ipv6.conf.all.forwarding = 1\n' | sudo tee /etc/sysctl.d/99-ts.conf
+          sudo sysctl -p /etc/sysctl.d/99-ts.conf
+          curl -fsSL https://tailscale.com/install.sh | sh
+          sudo tailscale up --authkey="$TS_AUTHKEY" --advertise-exit-node --hostname=gh-exit --accept-dns=false
+          tailscale status
+      - name: Keep alive
+        run: |
+          end=$((SECONDS + 20400))
+          while [ $SECONDS -lt $end ]; do
+            sleep 60
+          done
+          sudo tailscale logout
